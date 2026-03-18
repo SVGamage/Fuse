@@ -5,23 +5,23 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/SVGamage/Fuse/framework"
+	fuse "github.com/SVGamage/Fuse"
 )
 
 func main() {
-	app := framework.New()
+	app := fuse.New()
 
 	app.Use(
-		framework.Logger(),
-		framework.RequestID(),
-		framework.CORS(framework.CORSOptions{AllowOrigins: []string{"*"}}),
-		framework.Timeout(2*time.Second),
+		fuse.Logger(),
+		fuse.RequestID(),
+		fuse.CORS(fuse.CORSOptions{AllowOrigins: []string{"*"}}),
+		fuse.Timeout(2*time.Second),
 	)
 
-	app.Get("/", func(c *framework.Context) error {
+	app.Get("/", func(c *fuse.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{
 			"status":     "ok",
-			"request_id": c.Header(framework.RequestIDHeader),
+			"request_id": c.Header(fuse.RequestIDHeader),
 		})
 	})
 

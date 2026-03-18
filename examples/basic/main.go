@@ -4,13 +4,13 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/SVGamage/Fuse/framework"
+	fuse "github.com/SVGamage/Fuse"
 )
 
 func main() {
-	app := framework.New()
+	app := fuse.New()
 
-	app.Get("/", func(c *framework.Context) error {
+	app.Get("/", func(c *fuse.Context) error {
 		return c.Text(http.StatusOK, "hello from Fuse")
 	})
 
