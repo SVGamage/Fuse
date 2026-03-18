@@ -1,0 +1,117 @@
+package framework
+
+import (
+	"net/http"
+)
+
+var allMethods = []string{
+	http.MethodGet,
+	http.MethodPost,
+	http.MethodPut,
+	http.MethodPatch,
+	http.MethodDelete,
+	http.MethodOptions,
+	http.MethodConnect,
+	http.MethodTrace,
+}
+
+type App struct {
+	mux         *http.ServeMux
+	middleware  []Middleware
+	notFound    HandlerFunc
+	onError     ErrorHandler
+	strictSlash bool
+}
+
+func New() *App {
+	a := &App{}
+	a.init()
+	return a
+}
+
+func (a *App) init() {
+	if a.mux == nil {
+		a.mux = http.NewServeMux()
+	}
+
+	if a.notFound == nil {
+		a.notFound = func(c *Context) error {
+			return c.Text(http.StatusNotFound, http.StatusText(http.StatusNotFound))
+		}
+	}
+
+	if a.onError == nil {
+		a.onError = func(c *Context, err error) {
+			if c == nil || c.Writer == nil {
+				return
+			}
+
+			if c.statusWritten {
+				return
+			}
+
+			_ = c.Text(http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
+		}
+	}
+}
+
+func (a *App) Get(path string, h HandlerFunc) {
+	a.On(http.MethodGet, path, h)
+}
+
+func (a *App) Post(path string, h HandlerFunc) {
+	a.On(http.MethodPost, path, h)
+}
+
+func (a *App) Put(path string, h HandlerFunc) {
+	a.On(http.MethodPut, path, h)
+}
+
+func (a *App) Patch(path string, h HandlerFunc) {
+	a.On(http.MethodPatch, path, h)
+}
+
+func (a *App) Delete(path string, h HandlerFunc) {
+	a.On(http.MethodDelete, path, h)
+}
+
+func (a *App) All(path string, h HandlerFunc) {
+	for _, method := range allMethods {
+		a.On(method, path, h)
+	}
+}
+
+func (a *App) On(method string, path string, h HandlerFunc) {
+	a.init()
+
+	if h == nil {
+		panic("framework: handler must not be nil")
+	}
+
+	fullPath := normalizePath(path)
+	pattern := method + " " + fullPath
+
+	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		ctx := &Context{Writer: w, Request: r}
+		if err := h(ctx); err != nil {
+			a.onError(ctx, err)
+		}
+	})
+}
+
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.init()
+	a.mux.ServeHTTP(w, r)
+}
+
+func normalizePath(path string) string {
+	if path == "" {
+		return "/"
+	}
+
+	if path[0] != '/' {
+		return "/" + path
+	}
+
+	return path
+}
