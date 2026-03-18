@@ -88,45 +88,55 @@ func (a *App) NotFound(h HandlerFunc) {
 	a.notFound = h
 }
 
+func (a *App) StrictSlash(enabled bool) {
+	a.init()
+	a.strictSlash = enabled
+}
+
 func (a *App) Get(path string, h HandlerFunc) {
-	a.On(http.MethodGet, path, h)
+	a.on(http.MethodGet, path, h)
 }
 
 func (a *App) Post(path string, h HandlerFunc) {
-	a.On(http.MethodPost, path, h)
+	a.on(http.MethodPost, path, h)
 }
 
 func (a *App) Put(path string, h HandlerFunc) {
-	a.On(http.MethodPut, path, h)
+	a.on(http.MethodPut, path, h)
 }
 
 func (a *App) Patch(path string, h HandlerFunc) {
-	a.On(http.MethodPatch, path, h)
+	a.on(http.MethodPatch, path, h)
 }
 
 func (a *App) Delete(path string, h HandlerFunc) {
-	a.On(http.MethodDelete, path, h)
+	a.on(http.MethodDelete, path, h)
 }
 
 func (a *App) All(path string, h HandlerFunc) {
 	for _, method := range allMethods {
-		a.On(method, path, h)
+		a.on(method, path, h)
 	}
 }
 
 func (a *App) On(method string, path string, h HandlerFunc) {
+	a.on(method, path, h)
+}
+
+func (a *App) on(method string, path string, h HandlerFunc, routeMiddleware ...Middleware) {
 	a.init()
 
 	if h == nil {
 		panic("framework: handler must not be nil")
 	}
 
-	fullPath := normalizePath(path)
+	fullPath := normalizePath(path, a.strictSlash)
 	pattern := method + " " + fullPath
+	middlewareChain := appendMiddleware(a.middleware, routeMiddleware...)
 
 	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		ctx := &Context{Writer: w, Request: r}
-		handler := chainMiddleware(h, a.middleware...)
+		handler := chainMiddleware(h, middlewareChain...)
 		if err := handler(ctx); err != nil {
 			a.onError(ctx, err)
 		}
@@ -147,16 +157,58 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mux.ServeHTTP(w, r)
 }
 
-func normalizePath(path string) string {
+func normalizePath(path string, strictSlash bool) string {
 	if path == "" {
 		return "/"
 	}
 
 	if path[0] != '/' {
-		return "/" + path
+		path = "/" + path
+	}
+
+	if !strictSlash && len(path) > 1 {
+		path = strings.TrimRight(path, "/")
+		if path == "" {
+			return "/"
+		}
 	}
 
 	return path
+}
+
+func joinPaths(prefix string, path string, strictSlash bool) string {
+	prefixPath := normalizePath(prefix, strictSlash)
+	routePath := normalizePath(path, strictSlash)
+
+	if prefixPath == "/" {
+		return routePath
+	}
+
+	if routePath == "/" {
+		return prefixPath
+	}
+
+	joined := strings.TrimRight(prefixPath, "/") + "/" + strings.TrimLeft(routePath, "/")
+	if !strictSlash && len(joined) > 1 {
+		joined = strings.TrimRight(joined, "/")
+		if joined == "" {
+			return "/"
+		}
+	}
+
+	return joined
+}
+
+func appendMiddleware(base []Middleware, extra ...Middleware) []Middleware {
+	chain := make([]Middleware, 0, len(base)+len(extra))
+	chain = append(chain, base...)
+	for _, mw := range extra {
+		if mw != nil {
+			chain = append(chain, mw)
+		}
+	}
+
+	return chain
 }
 
 func chainMiddleware(h HandlerFunc, mws ...Middleware) HandlerFunc {
