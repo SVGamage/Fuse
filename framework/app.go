@@ -154,6 +154,14 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if a.strictSlash && slashMismatch(pattern, r.URL.Path) {
+		ctx := &Context{Writer: w, Request: r}
+		if err := a.notFound(ctx); err != nil {
+			a.onError(ctx, err)
+		}
+		return
+	}
+
 	a.mux.ServeHTTP(w, r)
 }
 
@@ -209,6 +217,22 @@ func appendMiddleware(base []Middleware, extra ...Middleware) []Middleware {
 	}
 
 	return chain
+}
+
+func slashMismatch(pattern string, requestPath string) bool {
+	routePath := pattern
+	if parts := strings.SplitN(pattern, " ", 2); len(parts) == 2 {
+		routePath = parts[1]
+	}
+
+	if routePath == "/" {
+		return false
+	}
+
+	routeHasSlash := strings.HasSuffix(routePath, "/")
+	requestHasSlash := strings.HasSuffix(requestPath, "/")
+
+	return routeHasSlash != requestHasSlash
 }
 
 func chainMiddleware(h HandlerFunc, mws ...Middleware) HandlerFunc {
