@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"net/http"
+	"time"
 
 	fuse "github.com/SVGamage/Fuse"
 )
@@ -15,7 +16,7 @@ func main() {
 	})
 
 	log.Println("basic example listening on :8080")
-	if err := http.ListenAndServe(":8080", app); err != nil {
+	if err := fuse.ServeGraceful(":8080", app, 10*time.Second); err != nil {
 		log.Fatal(err)
 	}
 }

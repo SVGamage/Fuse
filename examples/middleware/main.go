@@ -26,7 +26,7 @@ func main() {
 	})
 
 	log.Println("middleware example listening on :8082")
-	if err := http.ListenAndServe(":8082", app); err != nil {
+	if err := fuse.ServeGraceful(":8082", app, 10*time.Second); err != nil {
 		log.Fatal(err)
 	}
 }
