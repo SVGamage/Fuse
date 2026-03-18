@@ -2,6 +2,7 @@ package framework
 
 import (
 	"net/http"
+	"strings"
 )
 
 var allMethods = []string{
@@ -50,9 +51,41 @@ func (a *App) init() {
 				return
 			}
 
-			_ = c.Text(http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
+			if code, ok := statusCodeFromError(err); ok {
+				writeErrorFallback(c, code, err.Error())
+				return
+			}
+
+			writeErrorFallback(c, http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
 		}
 	}
+}
+
+func (a *App) Use(mw ...Middleware) {
+	a.init()
+	for _, m := range mw {
+		if m != nil {
+			a.middleware = append(a.middleware, m)
+		}
+	}
+}
+
+func (a *App) OnError(fn ErrorHandler) {
+	a.init()
+	if fn == nil {
+		return
+	}
+
+	a.onError = fn
+}
+
+func (a *App) NotFound(h HandlerFunc) {
+	a.init()
+	if h == nil {
+		return
+	}
+
+	a.notFound = h
 }
 
 func (a *App) Get(path string, h HandlerFunc) {
@@ -93,7 +126,8 @@ func (a *App) On(method string, path string, h HandlerFunc) {
 
 	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		ctx := &Context{Writer: w, Request: r}
-		if err := h(ctx); err != nil {
+		handler := chainMiddleware(h, a.middleware...)
+		if err := handler(ctx); err != nil {
 			a.onError(ctx, err)
 		}
 	})
@@ -101,6 +135,15 @@ func (a *App) On(method string, path string, h HandlerFunc) {
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.init()
+	_, pattern := a.mux.Handler(r)
+	if pattern == "" {
+		ctx := &Context{Writer: w, Request: r}
+		if err := a.notFound(ctx); err != nil {
+			a.onError(ctx, err)
+		}
+		return
+	}
+
 	a.mux.ServeHTTP(w, r)
 }
 
@@ -114,4 +157,42 @@ func normalizePath(path string) string {
 	}
 
 	return path
+}
+
+func chainMiddleware(h HandlerFunc, mws ...Middleware) HandlerFunc {
+	if h == nil {
+		return nil
+	}
+
+	wrapped := h
+	for i := len(mws) - 1; i >= 0; i-- {
+		if mws[i] == nil {
+			continue
+		}
+		wrapped = mws[i](wrapped)
+	}
+
+	return wrapped
+}
+
+func writeErrorFallback(c *Context, code int, message string) {
+	if message == "" {
+		message = http.StatusText(code)
+	}
+
+	if prefersJSON(c.Request) {
+		_ = c.JSON(code, map[string]string{"error": message})
+		return
+	}
+
+	_ = c.Text(code, message)
+}
+
+func prefersJSON(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	return strings.Contains(accept, "application/json")
 }
