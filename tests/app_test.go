@@ -1,4 +1,4 @@
-package framework
+package tests
 
 import (
 	"encoding/json"
@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	. "github.com/SVGamage/Fuse"
 )
 
 func TestRouteMethods(t *testing.T) {

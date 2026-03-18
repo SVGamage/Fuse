@@ -1,4 +1,4 @@
-package framework
+package tests
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	. "github.com/SVGamage/Fuse"
 )
 
 func TestLoggerMiddleware(t *testing.T) {

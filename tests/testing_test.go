@@ -1,9 +1,11 @@
-package framework
+package tests
 
 import (
 	"net/http"
 	"strings"
 	"testing"
+
+	. "github.com/SVGamage/Fuse"
 )
 
 func TestAppTestHelper(t *testing.T) {

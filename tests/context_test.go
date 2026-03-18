@@ -1,10 +1,12 @@
-package framework
+package tests
 
 import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	. "github.com/SVGamage/Fuse"
 )
 
 func TestContextParam(t *testing.T) {
@@ -57,14 +59,6 @@ func TestContextStatus(t *testing.T) {
 
 	if got := rec.Code; got != http.StatusCreated {
 		t.Fatalf("rec.Code = %d, want %d", got, http.StatusCreated)
-	}
-
-	if !c.statusWritten {
-		t.Fatal("statusWritten = false, want true")
-	}
-
-	if c.statusCode != http.StatusCreated {
-		t.Fatalf("statusCode = %d, want %d", c.statusCode, http.StatusCreated)
 	}
 }
 
@@ -159,13 +153,5 @@ func TestContextRedirect(t *testing.T) {
 
 	if got := rec.Header().Get("Location"); got != "/new" {
 		t.Fatalf("Location = %q, want %q", got, "/new")
-	}
-
-	if !c.statusWritten {
-		t.Fatal("statusWritten = false, want true")
-	}
-
-	if c.statusCode != http.StatusFound {
-		t.Fatalf("statusCode = %d, want %d", c.statusCode, http.StatusFound)
 	}
 }

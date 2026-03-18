@@ -1,10 +1,12 @@
-package framework
+package tests
 
 import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
+
+	. "github.com/SVGamage/Fuse"
 )
 
 func TestGroupNestedRouting(t *testing.T) {
@@ -81,15 +83,19 @@ func TestGroupMiddlewareOrderAppThenGroupThenHandler(t *testing.T) {
 	}
 }
 
-func TestJoinPathsNormalizesSingleSlash(t *testing.T) {
-	got := joinPaths("/api/", "/users", false)
-	if got != "/api/users" {
-		t.Fatalf("joinPaths() = %q, want %q", got, "/api/users")
-	}
+func TestPathJoiningNormalizesSingleSlash(t *testing.T) {
+	app := New()
+	api := app.Group("api/")
+	api.Get("users", func(c *Context) error {
+		return c.Text(http.StatusOK, "ok")
+	})
 
-	got = joinPaths("api", "users", false)
-	if got != "/api/users" {
-		t.Fatalf("joinPaths() = %q, want %q", got, "/api/users")
+	req := httptest.NewRequest(http.MethodGet, "/api/users", nil)
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	if got := rec.Code; got != http.StatusOK {
+		t.Fatalf("status = %d, want %d", got, http.StatusOK)
 	}
 }
 

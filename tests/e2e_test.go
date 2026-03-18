@@ -1,4 +1,4 @@
-package framework
+package tests
 
 import (
 	"errors"
@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	. "github.com/SVGamage/Fuse"
 )
 
 func TestE2EHappyPath(t *testing.T) {

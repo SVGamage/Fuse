@@ -1,14 +1,15 @@
-package framework
+package tests
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	. "github.com/SVGamage/Fuse"
 )
 
 func TestBindJSONValid(t *testing.T) {
@@ -56,8 +57,12 @@ func TestBindJSONContentTypeCheck(t *testing.T) {
 
 	var got payload
 	err := ctx.BindJSON(&got)
-	if !errors.Is(err, errInvalidJSONContentType) {
-		t.Fatalf("BindJSON() error = %v, want %v", err, errInvalidJSONContentType)
+	if err == nil {
+		t.Fatal("BindJSON() error = nil, want non-nil")
+	}
+
+	if !strings.Contains(err.Error(), "application/json") {
+		t.Fatalf("BindJSON() error = %q, want content-type hint", err.Error())
 	}
 }
 
