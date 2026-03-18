@@ -55,6 +55,7 @@ package main
 import (
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/SVGamage/Fuse"
 )
@@ -67,9 +68,19 @@ func main() {
 	})
 
 	log.Println("listening on :8080")
-	log.Fatal(http.ListenAndServe(":8080", app))
+	log.Fatal(fuse.ServeGraceful(":8080", app, 10*time.Second))
 }
 ```
+
+    Advanced graceful config:
+
+    ```go
+    cfg := fuse.DefaultGracefulConfig()
+    cfg.ShutdownTimeout = 15 * time.Second
+    cfg.ReadHeaderTimeout = 3 * time.Second
+
+    log.Fatal(fuse.ServeGracefulWithConfig(":8080", app, cfg))
+    ```
 
 ## Routing
 
