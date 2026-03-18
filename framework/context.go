@@ -4,10 +4,18 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/url"
+	"strings"
 )
 
 var errNoResponseWriter = errors.New("framework: response writer is nil")
+var errNoRequest = errors.New("framework: request is nil")
+var errInvalidJSONContentType = errors.New("framework: content type must be application/json")
+var errMultipleJSONValues = errors.New("framework: request body must contain only one JSON value")
+var errInvalidBodyLimit = errors.New("framework: body limit must be greater than zero")
 
 type Context struct {
 	Writer  http.ResponseWriter
@@ -15,6 +23,18 @@ type Context struct {
 
 	statusCode    int
 	statusWritten bool
+
+	disallowUnknownJSONFields bool
+}
+
+// DisallowUnknownJSONFields controls whether BindJSON rejects unknown object fields.
+// By default, unknown fields are allowed.
+func (c *Context) DisallowUnknownJSONFields(enabled bool) {
+	if c == nil {
+		return
+	}
+
+	c.disallowUnknownJSONFields = enabled
 }
 
 func (c *Context) Param(name string) string {
@@ -116,4 +136,90 @@ func (c *Context) Redirect(code int, location string) error {
 	c.statusCode = code
 	c.statusWritten = true
 	return nil
+}
+
+// BindJSON decodes a JSON request body into dst.
+// Unknown fields are accepted unless DisallowUnknownJSONFields(true) is set.
+func (c *Context) BindJSON(dst any) error {
+	if c == nil || c.Request == nil {
+		return errNoRequest
+	}
+
+	if !isJSONContentType(c.Request.Header.Get("Content-Type")) {
+		return errInvalidJSONContentType
+	}
+
+	decoder := json.NewDecoder(c.Request.Body)
+	if c.disallowUnknownJSONFields {
+		decoder.DisallowUnknownFields()
+	}
+
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return errMultipleJSONValues
+	}
+
+	return nil
+}
+
+func (c *Context) BindForm() (url.Values, error) {
+	if c == nil || c.Request == nil {
+		return nil, errNoRequest
+	}
+
+	if err := c.Request.ParseForm(); err != nil {
+		return nil, err
+	}
+
+	return c.Request.Form, nil
+}
+
+func (c *Context) ParseMultipartForm(maxMemory int64) error {
+	if c == nil || c.Request == nil {
+		return errNoRequest
+	}
+
+	return c.Request.ParseMultipartForm(maxMemory)
+}
+
+func (c *Context) FormFile(key string) (multipart.File, *multipart.FileHeader, error) {
+	if c == nil || c.Request == nil {
+		return nil, nil, errNoRequest
+	}
+
+	return c.Request.FormFile(key)
+}
+
+func (c *Context) LimitBody(maxBytes int64) error {
+	if c == nil || c.Request == nil {
+		return errNoRequest
+	}
+
+	if c.Writer == nil {
+		return errNoResponseWriter
+	}
+
+	if maxBytes <= 0 {
+		return errInvalidBodyLimit
+	}
+
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+	return nil
+}
+
+func isJSONContentType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+
+	mediaType = strings.ToLower(mediaType)
+	if mediaType == "application/json" {
+		return true
+	}
+
+	return strings.HasSuffix(mediaType, "+json")
 }
