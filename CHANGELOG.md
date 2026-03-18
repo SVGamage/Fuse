@@ -4,6 +4,28 @@ All notable changes to Fuse are documented in this file.
 
 The format follows Keep a Changelog principles and this project uses Semantic Versioning.
 
+## [0.1.1] - 2026-03-19
+
+### Added
+
+- Graceful server lifecycle helpers:
+  - `ServeGracefulContext(...)`
+  - `ServeGracefulWithConfig(...)`
+  - `DefaultGracefulConfig()`
+- `GracefulConfig` options for shutdown timeout, read-header timeout, and OS signals.
+- Graceful shutdown tests covering invalid startup, context cancellation, and config defaults.
+
+### Changed
+
+- Examples now use graceful server startup/shutdown via `fuse.ServeGraceful(...)`.
+- Quick-start docs updated with graceful startup guidance and advanced config snippet.
+- Shutdown path now logs lifecycle events (`signal received`, `draining`, `complete`/`failed`).
+- Logger duration output now uses `time.Duration` string formatting for precise small-duration visibility.
+
+### Notes
+
+- Version bumped to `v0.1.1`.
+
 ## [0.1.0] - 2026-03-18
 
 ### Added
