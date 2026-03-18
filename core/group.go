@@ -1,4 +1,4 @@
-package framework
+package core
 
 type Group struct {
 	app        *App
