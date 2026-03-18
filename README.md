@@ -1,20 +1,25 @@
 # Fuse
 
-Fuse is a small Hono-like HTTP framework for Go, built with standard library packages only.
+Fast, minimal, Hono-inspired HTTP framework for Go using only the standard library.
 
-## Scope
+Fuse is built for a straightforward developer experience: tiny API surface, explicit middleware flow, and practical defaults.
 
-- Ergonomic routing with method-based handlers.
-- Middleware pipeline (global + group-level composition).
-- Context helpers for params, query, headers, text/json/html/redirect responses.
-- Request binding helpers and body-size limiting.
-- Built-in middleware: recover, logger, request-id, cors, body-limit, timeout.
+## Features
 
-## Non-goals
+- Standard library only (`net/http`, no external runtime deps)
+- Method-based routing (`Get`, `Post`, `Put`, `Patch`, `Delete`, `All`, `On`)
+- Group routing with prefix composition (`Group("/api").Group("/v1")`)
+- Middleware pipeline (global + group middleware)
+- Context helpers for params, query, headers, and response writing
+- Input helpers (`BindJSON`, `BindForm`, multipart helpers, body limit)
+- Built-in middleware: `Recover`, `Logger`, `RequestID`, `CORS`, `BodyLimit`, `Timeout`
+- Testing helpers (`App.Test`, `App.TestPath`)
 
-- External dependency integration in core framework.
-- ORM, template engine, validation framework, or DI container.
-- Multi-version compatibility guarantees for old Go releases.
+## Install
+
+```bash
+go get github.com/SVGamage/Fuse
+```
 
 ## Quick Start
 
@@ -30,17 +35,34 @@ import (
 
 func main() {
 	app := fuse.New()
+
 	app.Get("/", func(c *fuse.Context) error {
-		return c.Text(http.StatusOK, "hello")
+		return c.Text(http.StatusOK, "Hello Fuse")
 	})
 
+	log.Println("listening on :8080")
 	log.Fatal(http.ListenAndServe(":8080", app))
 }
 ```
 
-## API Snippets
+## Routing
 
-### Grouped routes
+```go
+app.Get("/users/{id}", func(c *fuse.Context) error {
+	return c.JSON(http.StatusOK, map[string]string{
+		"id": c.Param("id"),
+	})
+})
+
+app.Post("/users", createUserHandler)
+app.Put("/users/{id}", updateUserHandler)
+app.Delete("/users/{id}", deleteUserHandler)
+
+app.On("HEAD", "/users", headUsers)
+app.All("/ping", pingHandler)
+```
+
+## Groups
 
 ```go
 api := app.Group("/api")
@@ -51,30 +73,101 @@ v1.Get("/users/{id}", func(c *fuse.Context) error {
 })
 ```
 
-### Middleware
+## Context API
+
+### Request-side helpers
+
+- `Param(name)`
+- `Query(name)`
+- `Header(name)`
+- `BindJSON(dst)`
+- `BindForm()`
+- `ParseMultipartForm(maxMemory)`
+- `FormFile(key)`
+- `LimitBody(maxBytes)`
+
+### Response-side helpers
+
+- `SetHeader(name, value)`
+- `Status(code)`
+- `Text(code, body)`
+- `JSON(code, value)`
+- `HTML(code, html)`
+- `Redirect(code, location)`
+
+## Middleware
+
+### Use middleware
 
 ```go
 app.Use(
 	fuse.Recover(),
+	fuse.Logger(),
 	fuse.RequestID(),
-	fuse.CORS(fuse.CORSOptions{AllowOrigins: []string{"*"}}),
+	fuse.CORS(fuse.CORSOptions{
+		AllowOrigins: []string{"*"},
+	}),
+	fuse.Timeout(2*time.Second),
 )
 ```
 
-### Request binding
+### Group middleware
 
 ```go
-type createUserRequest struct {
-	Name string `json:"name"`
-}
+api := app.Group("/api", authMiddleware)
+```
 
-app.Post("/users", func(c *fuse.Context) error {
-	var in createUserRequest
-	if err := c.BindJSON(&in); err != nil {
-		return err
-	}
-	return c.JSON(http.StatusCreated, in)
+Built-ins:
+
+- `Recover()`
+- `Logger()`
+- `RequestID()`
+- `CORS(opts)`
+- `BodyLimit(maxBytes)`
+- `Timeout(duration)`
+
+## Error Handling
+
+Default behavior:
+
+- Known HTTP-style errors map to their status code.
+- Unknown errors return `500` (JSON fallback when `Accept: application/json` is requested).
+
+Custom handlers:
+
+```go
+app.OnError(func(c *fuse.Context, err error) {
+	_ = c.JSON(http.StatusInternalServerError, map[string]string{
+		"error": "custom error",
+	})
 })
+
+app.NotFound(func(c *fuse.Context) error {
+	return c.Text(http.StatusNotFound, "custom not found")
+})
+```
+
+## Testing
+
+```go
+req, _ := http.NewRequest(http.MethodGet, "/health", nil)
+rec := app.Test(req)
+
+// Optional shortcut:
+rec2 := app.TestPath(http.MethodGet, "/health", nil)
+```
+
+Run tests:
+
+```bash
+go test ./...
+go test -race ./...
+```
+
+Run benchmarks:
+
+```bash
+go test ./tests -run ^$ -bench Benchmark -benchmem
 ```
 
 ## Examples
@@ -83,10 +176,32 @@ app.Post("/users", func(c *fuse.Context) error {
 - [examples/groups/main.go](examples/groups/main.go)
 - [examples/middleware/main.go](examples/middleware/main.go)
 
+## Project Structure
+
+```text
+core/       # implementation package
+tests/      # package-level and end-to-end tests
+examples/   # runnable sample apps
+fuse.go     # public API facade for github.com/SVGamage/Fuse
+```
+
+## Scope and Non-goals
+
+Scope:
+
+- Keep the API small and explicit
+- Stay stdlib-only
+- Focus on backend HTTP ergonomics
+
+Non-goals:
+
+- Full-stack framework features (ORM, DI container, template engine)
+- External validator/runtime dependencies in the core package
+
 ## Versioning Policy
 
-- Fuse follows semantic versioning (`MAJOR.MINOR.PATCH`).
-- `PATCH` releases are for backward-compatible bug fixes.
-- `MINOR` releases may add backward-compatible APIs and behavior.
-- `MAJOR` releases may remove or change public APIs.
-- The project targets latest stable Go only (currently Go 1.26.x).
+- Fuse follows semantic versioning (`MAJOR.MINOR.PATCH`)
+- `PATCH`: backward-compatible fixes
+- `MINOR`: backward-compatible additions
+- `MAJOR`: breaking API changes
+- Targets latest stable Go line (currently Go 1.26.x)
