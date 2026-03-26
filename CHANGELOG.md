@@ -4,6 +4,16 @@ All notable changes to Fuse are documented in this file.
 
 The format follows Keep a Changelog principles and this project uses Semantic Versioning.
 
+## [0.1.2] - 2026-03-26
+
+### Added
+
+- Added standard MIT `LICENSE` file to make the module natively compliant with the pkg.go.dev license policy.
+
+### Notes
+
+- Version bumped to `v0.1.2`.
+
 ## [0.1.1] - 2026-03-19
 
 ### Added
