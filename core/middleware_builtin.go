@@ -97,6 +97,17 @@ func CORS(opts CORSOptions) Middleware {
 		allowOrigins = []string{"*"}
 	}
 
+	hasWildcard := false
+	for _, o := range allowOrigins {
+		if o == "*" {
+			hasWildcard = true
+			break
+		}
+	}
+	if hasWildcard && opts.AllowCredentials {
+		panic(`fuse: CORS AllowCredentials requires explicit AllowOrigins, not "*"`)
+	}
+
 	allowMethodsValue := strings.Join(allowMethods, ", ")
 	allowHeadersValue := strings.Join(allowHeaders, ", ")
 	exposeHeadersValue := strings.Join(opts.ExposeHeaders, ", ")
@@ -107,6 +118,10 @@ func CORS(opts CORSOptions) Middleware {
 				return next(c)
 			}
 
+			if !hasWildcard && c.Writer != nil {
+				c.SetHeader("Vary", appendVary(c.Writer.Header().Get("Vary"), "Origin"))
+			}
+
 			hasAllowedOrigin := false
 			origin := c.Request.Header.Get("Origin")
 			if origin != "" {
@@ -114,9 +129,6 @@ func CORS(opts CORSOptions) Middleware {
 				if allowedOrigin != "" {
 					hasAllowedOrigin = true
 					c.SetHeader("Access-Control-Allow-Origin", allowedOrigin)
-					if allowedOrigin != "*" && c.Writer != nil {
-						c.SetHeader("Vary", appendVary(c.Writer.Header().Get("Vary"), "Origin"))
-					}
 					if opts.AllowCredentials {
 						c.SetHeader("Access-Control-Allow-Credentials", "true")
 					}

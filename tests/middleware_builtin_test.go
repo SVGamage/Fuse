@@ -163,6 +163,58 @@ func TestCORSMiddlewareSimpleRequest(t *testing.T) {
 	}
 }
 
+func TestCORSCredentialsWithWildcardPanics(t *testing.T) {
+	cases := map[string][]string{
+		"nil":            nil,
+		"wildcard":       {"*"},
+		"mixed wildcard": {"https://a.com", "*"},
+	}
+	for name, origins := range cases {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("expected CORS to panic")
+				}
+			}()
+			CORS(CORSOptions{AllowOrigins: origins, AllowCredentials: true})
+		})
+	}
+}
+
+func TestCORSVaryForExplicitOrigins(t *testing.T) {
+	newApp := func(origins []string) *App {
+		app := New()
+		app.Use(CORS(CORSOptions{AllowOrigins: origins}))
+		app.Get("/data", func(c *Context) error { return c.Text(http.StatusOK, "ok") })
+		return app
+	}
+
+	for _, origin := range []string{"", "https://evil.com", "https://a.com"} {
+		for _, method := range []string{http.MethodGet, http.MethodOptions} {
+			req := httptest.NewRequest(method, "/data", nil)
+			if origin != "" {
+				req.Header.Set("Origin", origin)
+			}
+			if method == http.MethodOptions {
+				req.Header.Set("Access-Control-Request-Method", http.MethodGet)
+			}
+			rec := httptest.NewRecorder()
+			newApp([]string{"https://a.com"}).ServeHTTP(rec, req)
+			if got := rec.Header().Values("Vary"); len(got) != 1 || got[0] != "Origin" {
+				t.Fatalf("%s origin=%q: Vary = %q, want [Origin]", method, origin, got)
+			}
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/data", nil)
+	req.Header.Set("Origin", "https://a.com")
+	rec := httptest.NewRecorder()
+	newApp([]string{"*"}).ServeHTTP(rec, req)
+	if got := rec.Header().Values("Vary"); len(got) != 0 {
+		t.Fatalf("wildcard Vary = %q, want empty", got)
+	}
+}
+
 func TestBodyLimitMiddleware(t *testing.T) {
 	type payload struct {
 		Name string `json:"name"`
