@@ -1,11 +1,14 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,9 +16,63 @@ import (
 
 var errNoResponseWriter = errors.New("framework: response writer is nil")
 var errNoRequest = errors.New("framework: request is nil")
-var errInvalidJSONContentType = errors.New("framework: content type must be application/json")
-var errMultipleJSONValues = errors.New("framework: request body must contain only one JSON value")
+var errInvalidJSONContentType = &bindError{err: errors.New("framework: content type must be application/json"), code: http.StatusUnsupportedMediaType}
+var errMultipleJSONValues = &bindError{err: errors.New("framework: request body must contain only one JSON value"), code: http.StatusBadRequest}
 var errInvalidBodyLimit = errors.New("framework: body limit must be greater than zero")
+
+// bindError marks a failure caused by the client's request, with the status it deserves.
+type bindError struct {
+	err  error
+	code int
+}
+
+func (e *bindError) Error() string   { return e.err.Error() }
+func (e *bindError) Unwrap() error   { return e.err }
+func (e *bindError) StatusCode() int { return e.code }
+
+// bindingError classifies err from request decoding as a client error (400).
+// Errors that carry their own meaning are returned unchanged.
+func bindingError(err error) error {
+	if err == nil || keepsOwnMeaning(err) {
+		return err
+	}
+
+	return &bindError{err: err, code: http.StatusBadRequest}
+}
+
+// keepsOwnMeaning reports whether err from request decoding must not become a
+// 400: a body over the limit (413), a bad destination, file system or network
+// failure (500), and context errors that the timeout middleware recognises.
+func keepsOwnMeaning(err error) bool {
+	var maxBytesErr *http.MaxBytesError
+	var invalidUnmarshalErr *json.InvalidUnmarshalError
+	var pathErr *fs.PathError
+	return errors.As(err, &maxBytesErr) ||
+		errors.As(err, &invalidUnmarshalErr) ||
+		errors.As(err, &pathErr) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		isNetworkError(err)
+}
+
+// isNetworkError reports whether err is a net.Error from the connection. Some
+// parse errors in net and net/url also satisfy net.Error, but they describe
+// the client's data.
+func isNetworkError(err error) bool {
+	var netErr net.Error
+	if !errors.As(err, &netErr) {
+		return false
+	}
+
+	switch e := netErr.(type) {
+	case *net.ParseError, *net.AddrError:
+		return false
+	case *url.Error:
+		return e.Op != "parse"
+	}
+
+	return true
+}
 
 type Context struct {
 	Writer  http.ResponseWriter
@@ -23,6 +80,8 @@ type Context struct {
 
 	statusCode    int
 	statusWritten bool
+	tracker       responseWriter
+	capture       captureWriter
 
 	disallowUnknownJSONFields bool
 }
@@ -78,9 +137,8 @@ func (c *Context) Status(code int) {
 		return
 	}
 
-	c.statusCode = code
-	c.statusWritten = true
 	c.Writer.WriteHeader(code)
+	c.markStatus(code)
 }
 
 func (c *Context) Text(code int, body string) error {
@@ -133,8 +191,7 @@ func (c *Context) Redirect(code int, location string) error {
 	}
 
 	http.Redirect(c.Writer, c.Request, location, code)
-	c.statusCode = code
-	c.statusWritten = true
+	c.markStatus(code)
 	return nil
 }
 
@@ -149,16 +206,25 @@ func (c *Context) BindJSON(dst any) error {
 		return errInvalidJSONContentType
 	}
 
-	decoder := json.NewDecoder(c.Request.Body)
+	body := c.Request.Body
+	if body == nil {
+		body = http.NoBody
+	}
+
+	decoder := json.NewDecoder(body)
 	if c.disallowUnknownJSONFields {
 		decoder.DisallowUnknownFields()
 	}
 
 	if err := decoder.Decode(dst); err != nil {
-		return err
+		return bindingError(err)
 	}
 
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if keepsOwnMeaning(err) {
+			return err
+		}
+
 		return errMultipleJSONValues
 	}
 
@@ -171,7 +237,7 @@ func (c *Context) BindForm() (url.Values, error) {
 	}
 
 	if err := c.Request.ParseForm(); err != nil {
-		return nil, err
+		return nil, bindingError(err)
 	}
 
 	return c.Request.Form, nil
@@ -182,7 +248,7 @@ func (c *Context) ParseMultipartForm(maxMemory int64) error {
 		return errNoRequest
 	}
 
-	return c.Request.ParseMultipartForm(maxMemory)
+	return bindingError(c.Request.ParseMultipartForm(maxMemory))
 }
 
 func (c *Context) FormFile(key string) (multipart.File, *multipart.FileHeader, error) {
@@ -190,7 +256,8 @@ func (c *Context) FormFile(key string) (multipart.File, *multipart.FileHeader, e
 		return nil, nil, errNoRequest
 	}
 
-	return c.Request.FormFile(key)
+	file, header, err := c.Request.FormFile(key)
+	return file, header, bindingError(err)
 }
 
 func (c *Context) LimitBody(maxBytes int64) error {
@@ -206,7 +273,19 @@ func (c *Context) LimitBody(maxBytes int64) error {
 		return errInvalidBodyLimit
 	}
 
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+	// MaxBytesReader closes the connection through the server's own writer,
+	// which a wrapper hides.
+	w := c.Writer
+	if tracked, ok := w.(*responseWriter); ok {
+		w = tracked.ResponseWriter
+	}
+
+	body := c.Request.Body
+	if body == nil {
+		body = http.NoBody
+	}
+
+	c.Request.Body = http.MaxBytesReader(w, body, maxBytes)
 	return nil
 }
 

@@ -163,6 +163,58 @@ func TestCORSMiddlewareSimpleRequest(t *testing.T) {
 	}
 }
 
+func TestCORSCredentialsWithWildcardPanics(t *testing.T) {
+	cases := map[string][]string{
+		"nil":            nil,
+		"wildcard":       {"*"},
+		"mixed wildcard": {"https://a.com", "*"},
+	}
+	for name, origins := range cases {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("expected CORS to panic")
+				}
+			}()
+			CORS(CORSOptions{AllowOrigins: origins, AllowCredentials: true})
+		})
+	}
+}
+
+func TestCORSVaryForExplicitOrigins(t *testing.T) {
+	newApp := func(origins []string) *App {
+		app := New()
+		app.Use(CORS(CORSOptions{AllowOrigins: origins}))
+		app.Get("/data", func(c *Context) error { return c.Text(http.StatusOK, "ok") })
+		return app
+	}
+
+	for _, origin := range []string{"", "https://evil.com", "https://a.com"} {
+		for _, method := range []string{http.MethodGet, http.MethodOptions} {
+			req := httptest.NewRequest(method, "/data", nil)
+			if origin != "" {
+				req.Header.Set("Origin", origin)
+			}
+			if method == http.MethodOptions {
+				req.Header.Set("Access-Control-Request-Method", http.MethodGet)
+			}
+			rec := httptest.NewRecorder()
+			newApp([]string{"https://a.com"}).ServeHTTP(rec, req)
+			if got := rec.Header().Values("Vary"); len(got) != 1 || got[0] != "Origin" {
+				t.Fatalf("%s origin=%q: Vary = %q, want [Origin]", method, origin, got)
+			}
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/data", nil)
+	req.Header.Set("Origin", "https://a.com")
+	rec := httptest.NewRecorder()
+	newApp([]string{"*"}).ServeHTTP(rec, req)
+	if got := rec.Header().Values("Vary"); len(got) != 0 {
+		t.Fatalf("wildcard Vary = %q, want empty", got)
+	}
+}
+
 func TestBodyLimitMiddleware(t *testing.T) {
 	type payload struct {
 		Name string `json:"name"`
@@ -229,5 +281,55 @@ func TestTimeoutMiddlewarePassesFastHandler(t *testing.T) {
 
 	if got := rec.Body.String(); got != "ok" {
 		t.Fatalf("body = %q, want %q", got, "ok")
+	}
+}
+
+func TestRecoverLogsPanic(t *testing.T) {
+	var logs bytes.Buffer
+	oldWriter := log.Writer()
+	oldFlags := log.Flags()
+	log.SetOutput(&logs)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(oldWriter)
+		log.SetFlags(oldFlags)
+	})
+
+	app := New()
+	app.Use(Recover())
+	app.Get("/boom", func(c *Context) error {
+		panic("secret-value")
+	})
+
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boom", nil))
+
+	if got := rec.Code; got != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", got, http.StatusInternalServerError)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "Internal Server Error") || strings.Contains(body, "secret-value") {
+		t.Fatalf("body = %q, want generic message without panic value", body)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "secret-value") || !strings.Contains(out, "goroutine ") {
+		t.Fatalf("log = %q, want panic value and stack trace", out)
+	}
+}
+
+func TestRecoverRepanicsAbortHandler(t *testing.T) {
+	app := New()
+	app.Use(Recover())
+	app.Get("/abort", func(c *Context) error {
+		panic(http.ErrAbortHandler)
+	})
+
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/abort", nil))
+	}()
+
+	if got != http.ErrAbortHandler {
+		t.Fatalf("recovered %v, want http.ErrAbortHandler", got)
 	}
 }

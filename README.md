@@ -99,6 +99,14 @@ app.On("HEAD", "/users", headUsers)
 app.All("/ping", pingHandler)
 ```
 
+Rules:
+
+- `/` matches only `/`. It is not a catch-all. Use `/{path...}` to match every path.
+- By default, a trailing `/` in a registered path is dropped, except for `/` itself. `Get("/users/")` serves `/users`, and `GET /users/` returns 404. It matches exactly only with `app.StrictSlash(true)`.
+- If the path exists but not for that method, Fuse returns `405 Method Not Allowed` with an `Allow` header.
+- With `app.StrictSlash(true)`, `/a` and `/a/` are different paths. The other form returns 404. Untidy paths such as `//a` are still redirected to the clean path.
+- Set up routes, middleware, `OnError` and `NotFound` before you start serving. These calls are not safe while the app is serving.
+
 ## Groups
 
 ```go
@@ -148,6 +156,45 @@ app.Use(
 )
 ```
 
+Global middleware runs for every request, including 404 and 405 responses. It does not matter whether you call `Use` before or after you register routes.
+
+Global middleware can read `c.Param` only after it calls `next`. Before that, the route is not matched yet, so `c.Param` returns `""` and `Request.Pattern` is empty. Put access checks that use params in group middleware.
+
+The outer `func(next)` of a middleware runs at setup, not on every request. Variables declared there are shared by all requests, so keep per-request state inside the returned handler.
+
+Middleware that wraps `c.Writer` or writes after `next`, such as compression, must not commit the response when `next` returns an error. Otherwise a 405 or a handler error becomes an empty 200. It should also restore `c.Writer` before it returns.
+
+### CORS
+
+Install `CORS` with `app.Use`. Preflight requests are then answered with 204, even for unknown paths.
+
+`AllowCredentials: true` needs explicit origins. `CORS` panics at setup if the origins are `*` or empty.
+
+```go
+app.Use(fuse.CORS(fuse.CORSOptions{
+	AllowOrigins:     []string{"https://app.example.com"},
+	AllowCredentials: true,
+}))
+```
+
+On a group, middleware runs only when a route matches, so the group needs `OPTIONS` routes, including one for its own root:
+
+```go
+api := app.Group("/api", fuse.CORS(fuse.CORSOptions{
+	AllowOrigins: []string{"https://app.example.com"},
+}))
+preflight := func(c *fuse.Context) error {
+	c.Status(http.StatusNoContent)
+	return nil
+}
+api.On("OPTIONS", "/", preflight)
+api.On("OPTIONS", "/{path...}", preflight)
+```
+
+Without the `/` route, a preflight to `/api` gets a redirect, which browsers reject.
+
+These routes make unknown paths in that group return 405 for other methods.
+
 ### Group middleware
 
 ```go
@@ -167,22 +214,41 @@ Built-ins:
 
 Default behavior:
 
-- Known HTTP-style errors map to their status code.
-- Unknown errors return `500` (JSON fallback when `Accept: application/json` is requested).
+- Errors with a `StatusCode()` map to that status. This covers `*fuse.HTTPError`.
+- Only request-binding errors (`BindJSON`, `BindForm`, `ParseMultipartForm`, `FormFile`) become `400` automatically. A bad JSON body gives 400. A wrong content type gives 415.
+- A body over the limit gives `413`.
+- A network failure while reading the body gives a generic `500`.
+- A wrong method gives `405` and goes to `OnError`.
+- Any other error returns `500` (JSON fallback when `Accept: application/json` is requested). If you decode JSON yourself and return the raw error, it is a 500. Use `BindJSON` or return an `HTTPError`.
+- A recovered panic is logged with its stack trace. The response never includes the panic value.
 
 Custom handlers:
 
 ```go
 app.OnError(func(c *fuse.Context, err error) {
-	_ = c.JSON(http.StatusInternalServerError, map[string]string{
-		"error": "custom error",
-	})
+	code, message := http.StatusInternalServerError, "internal error"
+
+	var statusErr interface {
+		error
+		StatusCode() int
+	}
+	if errors.As(err, &statusErr) {
+		code, message = statusErr.StatusCode(), statusErr.Error()
+	}
+
+	_ = c.JSON(code, map[string]string{"error": message})
 })
 
 app.NotFound(func(c *fuse.Context) error {
 	return c.Text(http.StatusNotFound, "custom not found")
 })
 ```
+
+The `OnError` example covers `*fuse.HTTPError` and binding errors. If you always send 500 from `OnError`, wrong-method requests become 500s.
+
+An oversized body arrives as `*http.MaxBytesError`. Handle it separately and send 413.
+
+Binding errors keep their cause. Use `errors.Is` and `errors.As` on them, not `==` or type assertions.
 
 ## Testing
 
