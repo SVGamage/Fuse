@@ -307,4 +307,5 @@ Non-goals:
 - `PATCH`: backward-compatible fixes
 - `MINOR`: backward-compatible additions
 - `MAJOR`: breaking API changes
+- Before `1.0.0`, a `MINOR` release may also include breaking changes; the changelog lists them
 - Targets latest stable Go line (currently Go 1.26.x)
