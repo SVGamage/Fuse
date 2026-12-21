@@ -1,14 +1,19 @@
 package tests
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -341,5 +346,162 @@ func TestBindingErrorUnwraps(t *testing.T) {
 	}
 	if !errors.As(err, &coder) || coder.StatusCode() != http.StatusUnsupportedMediaType {
 		t.Fatalf("BindJSON() error = %v, want status coder with 415", err)
+	}
+}
+
+// A network failure while reading the body is not the client's data being
+// wrong, and its text holds socket addresses.
+func TestBindJSONReadTimeoutStaysGeneric(t *testing.T) {
+	app := New()
+	app.Post("/", func(c *Context) error {
+		var dst map[string]any
+		return c.BindJSON(&dst)
+	})
+
+	srv := httptest.NewUnstartedServer(app)
+	srv.Config.ReadTimeout = 250 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+
+	// The body stops short of its Content-Length, so the server's read stalls.
+	_, err = io.WriteString(conn, "POST / HTTP/1.1\r\nHost: example.com\r\n"+
+		"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"a\":")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if res.StatusCode != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", res.StatusCode)
+	}
+	if got := string(body); got != "Internal Server Error" {
+		t.Errorf("body = %q, want the generic message", got)
+	}
+	if strings.Contains(string(body), "127.0.0.1") {
+		t.Errorf("body exposes an address: %q", body)
+	}
+}
+
+// failingBody returns data, then err.
+type failingBody struct {
+	data io.Reader
+	err  error
+}
+
+func (b *failingBody) Read(p []byte) (int, error) {
+	n, err := b.data.Read(p)
+	if err == io.EOF {
+		err = b.err
+	}
+	return n, err
+}
+
+func (b *failingBody) Close() error { return nil }
+
+// Read failures must survive BindJSON on the first decode and on the check for
+// extra content after a complete value.
+func TestBindJSONReadFailuresPassThrough(t *testing.T) {
+	netErr := &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
+
+	for _, tc := range []struct {
+		name string
+		data string
+		err  error
+		code int
+	}{
+		{"deadline on first decode", "", context.DeadlineExceeded, http.StatusGatewayTimeout},
+		{"deadline after value", "{}", context.DeadlineExceeded, http.StatusGatewayTimeout},
+		{"canceled after value", "{}", context.Canceled, http.StatusInternalServerError},
+		{"network error on first decode", "", netErr, http.StatusInternalServerError},
+		{"network error after value", "{}", netErr, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bindErr error
+			app := New()
+			app.Use(Timeout(time.Minute))
+			app.Post("/", func(c *Context) error {
+				var dst map[string]any
+				bindErr = c.BindJSON(&dst)
+				return bindErr
+			})
+
+			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req.Header.Set("Content-Type", "application/json")
+			req.Body = &failingBody{data: strings.NewReader(tc.data), err: tc.err}
+			rec := app.Test(req)
+
+			if rec.Code != tc.code {
+				t.Errorf("status = %d, want %d", rec.Code, tc.code)
+			}
+			if got, want := rec.Body.String(), http.StatusText(tc.code); got != want {
+				t.Errorf("body = %q, want %q", got, want)
+			}
+			if !errors.Is(bindErr, tc.err) {
+				t.Errorf("BindJSON error = %v, want it to match %v", bindErr, tc.err)
+			}
+		})
+	}
+}
+
+func TestBindJSONExtraContentStays400(t *testing.T) {
+	for _, body := range []string{`{} {}`, `{} 1`, `{} {"a":1}`, `{} x`, `{} {`} {
+		app := New()
+		app.Post("/", func(c *Context) error {
+			var dst map[string]any
+			return c.BindJSON(&dst)
+		})
+
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := app.Test(req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", body, rec.Code)
+		}
+		if got, want := rec.Body.String(), "framework: request body must contain only one JSON value"; got != want {
+			t.Errorf("%s: body = %q, want %q", body, got, want)
+		}
+	}
+}
+
+// urlText decodes with url.Parse, as custom URL types usually do.
+type urlText struct{ *url.URL }
+
+func (u *urlText) UnmarshalText(b []byte) (err error) {
+	u.URL, err = url.Parse(string(b))
+	return err
+}
+
+// Some parse errors in net and net/url also satisfy net.Error. They describe
+// the client's data, so they stay 400.
+func TestBindJSONParseErrorsAreNotNetworkErrors(t *testing.T) {
+	for name, dst := range map[string]any{
+		"net.IP": new(net.IP),
+		"url":    new(urlText),
+	} {
+		app := New()
+		app.Post("/", func(c *Context) error { return c.BindJSON(dst) })
+
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`"http://[bad"`))
+		req.Header.Set("Content-Type", "application/json")
+		if rec := app.Test(req); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", name, rec.Code)
+		}
 	}
 }

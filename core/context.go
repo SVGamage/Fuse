@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -30,26 +31,47 @@ func (e *bindError) Unwrap() error   { return e.err }
 func (e *bindError) StatusCode() int { return e.code }
 
 // bindingError classifies err from request decoding as a client error (400).
-// Errors that carry their own meaning are returned unchanged: a body over the
-// limit (413), a bad destination or file system failure (500), and context
-// errors that the timeout middleware recognises.
+// Errors that carry their own meaning are returned unchanged.
 func bindingError(err error) error {
-	if err == nil {
-		return nil
-	}
-
-	var maxBytesErr *http.MaxBytesError
-	var invalidUnmarshalErr *json.InvalidUnmarshalError
-	var pathErr *fs.PathError
-	if errors.As(err, &maxBytesErr) ||
-		errors.As(err, &invalidUnmarshalErr) ||
-		errors.As(err, &pathErr) ||
-		errors.Is(err, context.Canceled) ||
-		errors.Is(err, context.DeadlineExceeded) {
+	if err == nil || keepsOwnMeaning(err) {
 		return err
 	}
 
 	return &bindError{err: err, code: http.StatusBadRequest}
+}
+
+// keepsOwnMeaning reports whether err from request decoding must not become a
+// 400: a body over the limit (413), a bad destination, file system or network
+// failure (500), and context errors that the timeout middleware recognises.
+func keepsOwnMeaning(err error) bool {
+	var maxBytesErr *http.MaxBytesError
+	var invalidUnmarshalErr *json.InvalidUnmarshalError
+	var pathErr *fs.PathError
+	return errors.As(err, &maxBytesErr) ||
+		errors.As(err, &invalidUnmarshalErr) ||
+		errors.As(err, &pathErr) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		isNetworkError(err)
+}
+
+// isNetworkError reports whether err is a net.Error from the connection. Some
+// parse errors in net and net/url also satisfy net.Error, but they describe
+// the client's data.
+func isNetworkError(err error) bool {
+	var netErr net.Error
+	if !errors.As(err, &netErr) {
+		return false
+	}
+
+	switch e := netErr.(type) {
+	case *net.ParseError, *net.AddrError:
+		return false
+	case *url.Error:
+		return e.Op != "parse"
+	}
+
+	return true
 }
 
 type Context struct {
@@ -199,8 +221,7 @@ func (c *Context) BindJSON(dst any) error {
 	}
 
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
+		if keepsOwnMeaning(err) {
 			return err
 		}
 
