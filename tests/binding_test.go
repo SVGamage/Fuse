@@ -2,12 +2,16 @@ package tests
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/SVGamage/Fuse"
 )
@@ -193,5 +197,149 @@ func TestLimitBodyOversizedReturns413(t *testing.T) {
 
 	if got := rec.Code; got != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want %d", got, http.StatusRequestEntityTooLarge)
+	}
+}
+
+func TestInternalErrorsStay500(t *testing.T) {
+	app := New()
+	app.Get("/wrapped-eof", func(c *Context) error {
+		return fmt.Errorf("db: %w", io.EOF)
+	})
+	app.Get("/raw-json", func(c *Context) error {
+		var v struct{}
+		return json.Unmarshal([]byte(`{"a"`), &v)
+	})
+
+	for _, path := range []string{"/wrapped-eof", "/raw-json"} {
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("%s status = %d, want 500", path, rec.Code)
+		}
+
+		if got := strings.TrimSpace(rec.Body.String()); got != "Internal Server Error" {
+			t.Fatalf("%s body = %q, want %q", path, got, "Internal Server Error")
+		}
+	}
+}
+
+func TestBindingStatuses(t *testing.T) {
+	app := New()
+	app.Post("/json", func(c *Context) error {
+		if err := c.LimitBody(40); err != nil {
+			return err
+		}
+
+		var in struct{ At time.Time }
+		return c.BindJSON(&in)
+	})
+	app.Post("/json-value", func(c *Context) error {
+		var in struct{}
+		return c.BindJSON(in)
+	})
+	app.Post("/multipart", func(c *Context) error {
+		return c.ParseMultipartForm(1024)
+	})
+	app.Post("/file", func(c *Context) error {
+		_, _, err := c.FormFile("x")
+		return err
+	})
+	app.Post("/form", func(c *Context) error {
+		_, err := c.BindForm()
+		return err
+	})
+
+	multipartType := "multipart/form-data; boundary=b"
+	tests := []struct {
+		name        string
+		path        string
+		contentType string
+		body        string
+		want        int
+	}{
+		{"json empty", "/json", "application/json", "", 400},
+		{"json truncated", "/json", "application/json", `{"At"`, 400},
+		{"json wrong type", "/json", "application/json", `{"At":"nope"}`, 400},
+		{"json two values", "/json", "application/json", `{} {}`, 400},
+		{"json too large", "/json", "application/json", "{}" + strings.Repeat(" ", 100), 413},
+		{"json content type", "/json", "text/plain", `{}`, 415},
+		{"json non-pointer", "/json-value", "application/json", `{}`, 500},
+		{"multipart truncated", "/multipart", multipartType, "--b\r\ntrunc", 400},
+		{"multipart wrong type", "/multipart", "text/plain", "x", 400},
+		{"missing file", "/file", multipartType, "--b--\r\n", 400},
+		{"form bad escape", "/form", "application/x-www-form-urlencoded", "a=%zz", 400},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", tt.contentType)
+			rec := httptest.NewRecorder()
+
+			app.ServeHTTP(rec, req)
+
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d (body %q)", rec.Code, tt.want, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestBindJSONNilBody(t *testing.T) {
+	for _, limit := range []bool{false, true} {
+		app := New()
+		app.Post("/j", func(c *Context) error {
+			if limit {
+				if err := c.LimitBody(10); err != nil {
+					return err
+				}
+			}
+
+			var in struct{}
+			return c.BindJSON(&in)
+		})
+
+		req, err := http.NewRequest(http.MethodPost, "/j", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+
+		app.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("limit=%v status = %d, want 400", limit, rec.Code)
+		}
+	}
+}
+
+func TestBindingErrorUnwraps(t *testing.T) {
+	newCtx := func(contentType, body string) *Context {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		req.Header.Set("Content-Type", contentType)
+		return &Context{Request: req, Writer: httptest.NewRecorder()}
+	}
+
+	var dst struct{}
+	err := newCtx("application/json", `{x}`).BindJSON(&dst)
+	var syntaxErr *json.SyntaxError
+	if !errors.As(err, &syntaxErr) {
+		t.Fatalf("BindJSON() error = %v, want *json.SyntaxError in chain", err)
+	}
+
+	_, _, err = newCtx("multipart/form-data; boundary=b", "--b--\r\n").FormFile("x")
+	if !errors.Is(err, http.ErrMissingFile) {
+		t.Fatalf("FormFile() error = %v, want http.ErrMissingFile in chain", err)
+	}
+
+	err = newCtx("text/plain", `{}`).BindJSON(&dst)
+	var coder interface {
+		error
+		StatusCode() int
+	}
+	if !errors.As(err, &coder) || coder.StatusCode() != http.StatusUnsupportedMediaType {
+		t.Fatalf("BindJSON() error = %v, want status coder with 415", err)
 	}
 }

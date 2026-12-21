@@ -1,9 +1,11 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -13,9 +15,42 @@ import (
 
 var errNoResponseWriter = errors.New("framework: response writer is nil")
 var errNoRequest = errors.New("framework: request is nil")
-var errInvalidJSONContentType = errors.New("framework: content type must be application/json")
-var errMultipleJSONValues = errors.New("framework: request body must contain only one JSON value")
+var errInvalidJSONContentType = &bindError{err: errors.New("framework: content type must be application/json"), code: http.StatusUnsupportedMediaType}
+var errMultipleJSONValues = &bindError{err: errors.New("framework: request body must contain only one JSON value"), code: http.StatusBadRequest}
 var errInvalidBodyLimit = errors.New("framework: body limit must be greater than zero")
+
+// bindError marks a failure caused by the client's request, with the status it deserves.
+type bindError struct {
+	err  error
+	code int
+}
+
+func (e *bindError) Error() string   { return e.err.Error() }
+func (e *bindError) Unwrap() error   { return e.err }
+func (e *bindError) StatusCode() int { return e.code }
+
+// bindingError classifies err from request decoding as a client error (400).
+// Errors that carry their own meaning are returned unchanged: a body over the
+// limit (413), a bad destination or file system failure (500), and context
+// errors that the timeout middleware recognises.
+func bindingError(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	var maxBytesErr *http.MaxBytesError
+	var invalidUnmarshalErr *json.InvalidUnmarshalError
+	var pathErr *fs.PathError
+	if errors.As(err, &maxBytesErr) ||
+		errors.As(err, &invalidUnmarshalErr) ||
+		errors.As(err, &pathErr) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+
+	return &bindError{err: err, code: http.StatusBadRequest}
+}
 
 type Context struct {
 	Writer  http.ResponseWriter
@@ -149,16 +184,26 @@ func (c *Context) BindJSON(dst any) error {
 		return errInvalidJSONContentType
 	}
 
-	decoder := json.NewDecoder(c.Request.Body)
+	body := c.Request.Body
+	if body == nil {
+		body = http.NoBody
+	}
+
+	decoder := json.NewDecoder(body)
 	if c.disallowUnknownJSONFields {
 		decoder.DisallowUnknownFields()
 	}
 
 	if err := decoder.Decode(dst); err != nil {
-		return err
+		return bindingError(err)
 	}
 
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			return err
+		}
+
 		return errMultipleJSONValues
 	}
 
@@ -171,7 +216,7 @@ func (c *Context) BindForm() (url.Values, error) {
 	}
 
 	if err := c.Request.ParseForm(); err != nil {
-		return nil, err
+		return nil, bindingError(err)
 	}
 
 	return c.Request.Form, nil
@@ -182,7 +227,7 @@ func (c *Context) ParseMultipartForm(maxMemory int64) error {
 		return errNoRequest
 	}
 
-	return c.Request.ParseMultipartForm(maxMemory)
+	return bindingError(c.Request.ParseMultipartForm(maxMemory))
 }
 
 func (c *Context) FormFile(key string) (multipart.File, *multipart.FileHeader, error) {
@@ -190,7 +235,8 @@ func (c *Context) FormFile(key string) (multipart.File, *multipart.FileHeader, e
 		return nil, nil, errNoRequest
 	}
 
-	return c.Request.FormFile(key)
+	file, header, err := c.Request.FormFile(key)
+	return file, header, bindingError(err)
 }
 
 func (c *Context) LimitBody(maxBytes int64) error {
@@ -213,7 +259,12 @@ func (c *Context) LimitBody(maxBytes int64) error {
 		w = tracked.ResponseWriter
 	}
 
-	c.Request.Body = http.MaxBytesReader(w, c.Request.Body, maxBytes)
+	body := c.Request.Body
+	if body == nil {
+		body = http.NoBody
+	}
+
+	c.Request.Body = http.MaxBytesReader(w, body, maxBytes)
 	return nil
 }
 

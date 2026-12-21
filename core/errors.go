@@ -1,11 +1,8 @@
 package core
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"strings"
 )
 
 type ErrorHandler func(*Context, error)
@@ -52,35 +49,9 @@ func statusCodeFromError(err error) (int, bool) {
 		return 0, false
 	}
 
-	if errors.Is(err, errInvalidJSONContentType) {
-		return http.StatusUnsupportedMediaType, true
-	}
-
-	if errors.Is(err, errMultipleJSONValues) {
-		return http.StatusBadRequest, true
-	}
-
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return http.StatusBadRequest, true
-	}
-
 	var maxBytesErr *http.MaxBytesError
 	if errors.As(err, &maxBytesErr) {
 		return http.StatusRequestEntityTooLarge, true
-	}
-
-	var syntaxErr *json.SyntaxError
-	if errors.As(err, &syntaxErr) {
-		return http.StatusBadRequest, true
-	}
-
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(err, &typeErr) {
-		return http.StatusBadRequest, true
-	}
-
-	if strings.HasPrefix(err.Error(), "json: unknown field ") {
-		return http.StatusBadRequest, true
 	}
 
 	var httpErr *HTTPError
