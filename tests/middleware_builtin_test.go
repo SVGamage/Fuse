@@ -283,3 +283,53 @@ func TestTimeoutMiddlewarePassesFastHandler(t *testing.T) {
 		t.Fatalf("body = %q, want %q", got, "ok")
 	}
 }
+
+func TestRecoverLogsPanic(t *testing.T) {
+	var logs bytes.Buffer
+	oldWriter := log.Writer()
+	oldFlags := log.Flags()
+	log.SetOutput(&logs)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(oldWriter)
+		log.SetFlags(oldFlags)
+	})
+
+	app := New()
+	app.Use(Recover())
+	app.Get("/boom", func(c *Context) error {
+		panic("secret-value")
+	})
+
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boom", nil))
+
+	if got := rec.Code; got != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", got, http.StatusInternalServerError)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "Internal Server Error") || strings.Contains(body, "secret-value") {
+		t.Fatalf("body = %q, want generic message without panic value", body)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "secret-value") || !strings.Contains(out, "goroutine ") {
+		t.Fatalf("log = %q, want panic value and stack trace", out)
+	}
+}
+
+func TestRecoverRepanicsAbortHandler(t *testing.T) {
+	app := New()
+	app.Use(Recover())
+	app.Get("/abort", func(c *Context) error {
+		panic(http.ErrAbortHandler)
+	})
+
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/abort", nil))
+	}()
+
+	if got != http.ErrAbortHandler {
+		t.Fatalf("recovered %v, want http.ErrAbortHandler", got)
+	}
+}
