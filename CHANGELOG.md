@@ -8,12 +8,20 @@ The format follows Keep a Changelog principles and this project uses Semantic Ve
 
 ### Changed
 
+- **Global middleware runs before routing.** `c.Param` returns `""` and `Request.Pattern` is empty until `next` returns. Access checks based on params silently stop working there. Move them to group middleware, or check after `next` only when that is safe, because the handler has already run by then.
+- **The outer `func(next)` of a middleware now runs at setup, not on every request.** For global middleware it runs again on later `Use` calls. Variables declared there are shared by all requests, so per-request state belongs inside the returned handler.
 - `/` no longer acts as a catch-all. Use `/{path...}` for that.
 - Wrong-method requests return 405 and go to `OnError`, not `NotFound`. An `OnError` that always sends 500 turns them into 500s. Use the error's `StatusCode()`, as in the README example.
 - Global middleware now runs on 404s and 405s, so global auth may answer 401 for unknown paths.
 - `CORS` with credentials now needs explicit origins, or the app panics at startup.
 - Handlers that decode JSON themselves and return the raw error now give 500. Use `BindJSON`, or return an `HTTPError`.
 - Type assertions directly on a binding error, such as `err.(*json.SyntaxError)`, must become `errors.As`. Direct comparisons, such as `err == http.ErrMissingFile`, must become `errors.Is`.
+- Strict mode can panic at startup for route pairs that used to register, such as `/{a}/` with `/x/{path...}`.
+- Untidy unknown paths such as `//nope` redirect to the clean path before the 404.
+- `c.Writer` no longer implements `http.Pusher` directly.
+- `CORS` always sends `Vary: Origin` when explicit origins are configured.
+- `BindJSON` returns 400 instead of 500 when a custom type fails to decode, such as a bad `time.Time`.
+- Network failures while binding stay a generic 500.
 
 ### Fixed
 
