@@ -24,6 +24,7 @@ type Context struct {
 	statusCode    int
 	statusWritten bool
 	tracker       responseWriter
+	capture       captureWriter
 
 	disallowUnknownJSONFields bool
 }

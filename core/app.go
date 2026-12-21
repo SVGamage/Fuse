@@ -19,6 +19,7 @@ var allMethods = []string{
 type App struct {
 	mux         *http.ServeMux
 	middleware  []Middleware
+	handler     HandlerFunc
 	notFound    HandlerFunc
 	onError     ErrorHandler
 	strictSlash bool
@@ -33,6 +34,10 @@ func New() *App {
 func (a *App) init() {
 	if a.mux == nil {
 		a.mux = http.NewServeMux()
+	}
+
+	if a.handler == nil {
+		a.handler = a.dispatch
 	}
 
 	if a.notFound == nil {
@@ -68,6 +73,8 @@ func (a *App) Use(mw ...Middleware) {
 			a.middleware = append(a.middleware, m)
 		}
 	}
+
+	a.handler = chainMiddleware(a.dispatch, a.middleware...)
 }
 
 func (a *App) OnError(fn ErrorHandler) {
@@ -131,38 +138,26 @@ func (a *App) on(method string, path string, h HandlerFunc, routeMiddleware ...M
 	}
 
 	fullPath := normalizePath(path, a.strictSlash)
+	if strings.HasSuffix(fullPath, "/") {
+		fullPath += "{$}"
+	}
 	pattern := method + " " + fullPath
-	middlewareChain := appendMiddleware(a.middleware, routeMiddleware...)
+	handler := chainMiddleware(h, routeMiddleware...)
 
 	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		ctx := newContext(w, r)
-		handler := chainMiddleware(h, middlewareChain...)
-		if err := handler(ctx); err != nil {
-			a.onError(ctx, err)
-		}
+		cw := w.(*captureWriter)
+		cw.matched = true
+		cw.ctx.Request = r
+		cw.err = handler(cw.ctx)
 	})
 }
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.init()
-	_, pattern := a.mux.Handler(r)
-	if pattern == "" {
-		ctx := newContext(w, r)
-		if err := a.notFound(ctx); err != nil {
-			a.onError(ctx, err)
-		}
-		return
+	c := newContext(w, r)
+	if err := a.handler(c); err != nil {
+		a.onError(c, err)
 	}
-
-	if a.strictSlash && slashMismatch(pattern, r.URL.Path) {
-		ctx := newContext(w, r)
-		if err := a.notFound(ctx); err != nil {
-			a.onError(ctx, err)
-		}
-		return
-	}
-
-	a.mux.ServeHTTP(w, r)
 }
 
 func normalizePath(path string, strictSlash bool) string {
@@ -217,22 +212,6 @@ func appendMiddleware(base []Middleware, extra ...Middleware) []Middleware {
 	}
 
 	return chain
-}
-
-func slashMismatch(pattern string, requestPath string) bool {
-	routePath := pattern
-	if parts := strings.SplitN(pattern, " ", 2); len(parts) == 2 {
-		routePath = parts[1]
-	}
-
-	if routePath == "/" {
-		return false
-	}
-
-	routeHasSlash := strings.HasSuffix(routePath, "/")
-	requestHasSlash := strings.HasSuffix(requestPath, "/")
-
-	return routeHasSlash != requestHasSlash
 }
 
 func chainMiddleware(h HandlerFunc, mws ...Middleware) HandlerFunc {
