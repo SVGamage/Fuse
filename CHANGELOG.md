@@ -4,6 +4,36 @@ All notable changes to Fuse are documented in this file.
 
 The format follows Keep a Changelog principles and this project uses Semantic Versioning.
 
+## [0.2.0] - 2026-12-21
+
+### Changed
+
+- `/` no longer acts as a catch-all. Use `/{path...}` for that.
+- Wrong-method requests return 405 and go to `OnError`, not `NotFound`. An `OnError` that always sends 500 turns them into 500s. Use the error's `StatusCode()`, as in the README example.
+- Global middleware now runs on 404s and 405s, so global auth may answer 401 for unknown paths.
+- `CORS` with credentials now needs explicit origins, or the app panics at startup.
+- Handlers that decode JSON themselves and return the raw error now give 500. Use `BindJSON`, or return an `HTTPError`.
+- Type assertions directly on a binding error, such as `err.(*json.SyntaxError)`, must become `errors.As`. Direct comparisons, such as `err == http.ErrMissingFile`, must become `errors.Is`.
+
+### Fixed
+
+- `Get("/")` matched every GET path. `/` now matches only `/`.
+- CORS preflight to a `Get` route returned 404. Global `CORS` now answers it with 204.
+- Global middleware skipped unmatched requests. It now runs for every request, 404 and 405 included.
+- `Use()` after a route silently skipped that route. Global middleware now applies regardless of registration order.
+- A wrong method returned 404. It now returns 405 with an `Allow` header.
+- Direct writes to `c.Writer` were not tracked. They are now, so an error page is never appended to a started response.
+- Any wrapped `io.EOF` or JSON error became a 400 and exposed its message. Only request-binding errors do now.
+- `CORS` accepted a wildcard origin with credentials. `CORS()` now panics at setup with a clear message.
+- `BindJSON` panicked on a nil body. It now returns a 400 error.
+- `Recover` discarded the panic. It now logs the panic value and stack.
+
+### Notes
+
+- With `StrictSlash(true)`, `/a` and `/a/` are different paths for every method. The other form returns 404. Untidy paths such as `//a` are still redirected.
+- Routes, `Use`, `OnError` and `NotFound` are setup-only calls and are not safe while serving.
+- Version bumped to `v0.2.0`.
+
 ## [0.1.2] - 2026-03-26
 
 ### Added
