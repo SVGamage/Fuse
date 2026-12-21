@@ -135,7 +135,7 @@ func (a *App) on(method string, path string, h HandlerFunc, routeMiddleware ...M
 	middlewareChain := appendMiddleware(a.middleware, routeMiddleware...)
 
 	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		ctx := &Context{Writer: w, Request: r}
+		ctx := newContext(w, r)
 		handler := chainMiddleware(h, middlewareChain...)
 		if err := handler(ctx); err != nil {
 			a.onError(ctx, err)
@@ -147,7 +147,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.init()
 	_, pattern := a.mux.Handler(r)
 	if pattern == "" {
-		ctx := &Context{Writer: w, Request: r}
+		ctx := newContext(w, r)
 		if err := a.notFound(ctx); err != nil {
 			a.onError(ctx, err)
 		}
@@ -155,7 +155,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if a.strictSlash && slashMismatch(pattern, r.URL.Path) {
-		ctx := &Context{Writer: w, Request: r}
+		ctx := newContext(w, r)
 		if err := a.notFound(ctx); err != nil {
 			a.onError(ctx, err)
 		}

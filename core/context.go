@@ -23,6 +23,7 @@ type Context struct {
 
 	statusCode    int
 	statusWritten bool
+	tracker       responseWriter
 
 	disallowUnknownJSONFields bool
 }
@@ -78,9 +79,8 @@ func (c *Context) Status(code int) {
 		return
 	}
 
-	c.statusCode = code
-	c.statusWritten = true
 	c.Writer.WriteHeader(code)
+	c.markStatus(code)
 }
 
 func (c *Context) Text(code int, body string) error {
@@ -133,8 +133,7 @@ func (c *Context) Redirect(code int, location string) error {
 	}
 
 	http.Redirect(c.Writer, c.Request, location, code)
-	c.statusCode = code
-	c.statusWritten = true
+	c.markStatus(code)
 	return nil
 }
 
@@ -206,7 +205,14 @@ func (c *Context) LimitBody(maxBytes int64) error {
 		return errInvalidBodyLimit
 	}
 
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+	// MaxBytesReader closes the connection through the server's own writer,
+	// which a wrapper hides.
+	w := c.Writer
+	if tracked, ok := w.(*responseWriter); ok {
+		w = tracked.ResponseWriter
+	}
+
+	c.Request.Body = http.MaxBytesReader(w, c.Request.Body, maxBytes)
 	return nil
 }
 
