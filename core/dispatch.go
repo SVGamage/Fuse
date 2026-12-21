@@ -39,6 +39,13 @@ func (w *captureWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// routeHandler is the handler type registered on the mux for every route. Its
+// distinct type lets dispatch tell a real route from the mux's own redirect
+// handler.
+type routeHandler func(http.ResponseWriter, *http.Request)
+
+func (h routeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h(w, r) }
+
 // dispatch is the innermost step of the global chain: it routes c.Request
 // through the mux and maps the mux's own answers onto the App's handlers.
 func (a *App) dispatch(c *Context) error {
@@ -54,7 +61,16 @@ func (a *App) dispatch(c *Context) error {
 	case a.strictSlash && redirectAddsSlash(cw, c.Request):
 		return a.notFound(c)
 	case cw.code == http.StatusMethodNotAllowed:
-		if allow := cw.header.Values("Allow"); len(allow) > 0 {
+		allow := cw.header.Values("Allow")
+		if a.strictSlash && !strings.HasSuffix(c.Request.URL.Path, "/") {
+			// The mux also counts methods registered for path + "/", which
+			// strict mode treats as a different path.
+			allow = a.exactAllow(c.Request, allow)
+			if len(allow) == 0 {
+				return a.notFound(c)
+			}
+		}
+		if len(allow) > 0 {
 			c.Writer.Header()["Allow"] = allow
 		}
 		return NewHTTPError(http.StatusMethodNotAllowed, http.StatusText(http.StatusMethodNotAllowed))
@@ -73,13 +89,37 @@ func (a *App) dispatch(c *Context) error {
 	return nil
 }
 
-// redirectAddsSlash reports whether the mux answered with a redirect whose
-// target gains a trailing slash the request did not have.
+// exactAllow keeps only the methods in allow that have a route for the exact
+// request path, not for path + "/".
+func (a *App) exactAllow(r *http.Request, allow []string) []string {
+	var kept []string
+	probe := *r
+	for _, value := range allow {
+		for _, method := range strings.Split(value, ",") {
+			probe.Method = strings.TrimSpace(method)
+			if h, _ := a.mux.Handler(&probe); isRoute(h) {
+				kept = append(kept, probe.Method)
+			}
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return []string{strings.Join(kept, ", ")}
+}
+
+func isRoute(h http.Handler) bool {
+	_, ok := h.(routeHandler)
+	return ok
+}
+
+// redirectAddsSlash reports whether the mux answered with a redirect that does
+// nothing but add a trailing slash to the request path.
 func redirectAddsSlash(cw *captureWriter, r *http.Request) bool {
 	loc := cw.header.Get("Location")
 	if loc == "" {
 		return false
 	}
 	path, _, _ := strings.Cut(loc, "?")
-	return strings.HasSuffix(path, "/") && !strings.HasSuffix(r.URL.Path, "/")
+	return path == r.URL.EscapedPath()+"/"
 }

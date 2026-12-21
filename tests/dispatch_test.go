@@ -221,3 +221,49 @@ func TestStrictSlashExact(t *testing.T) {
 		}
 	}
 }
+
+func TestStrictSlashNoFalse405(t *testing.T) {
+	app := New()
+	app.StrictSlash(true)
+	app.Get("/a/", okHandler("a"))
+	app.Get("/files/{path...}", okHandler("f"))
+
+	for _, path := range []string{"/a", "/files"} {
+		if rec := app.TestPath(http.MethodPost, path, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("POST %s = %d, want 404", path, rec.Code)
+		}
+	}
+}
+
+func TestStrictSlashFiltersAllow(t *testing.T) {
+	app := New()
+	app.StrictSlash(true)
+	app.Post("/m", okHandler("m"))
+	app.Get("/m/", okHandler("m"))
+
+	rec := app.TestPath(http.MethodDelete, "/m", nil)
+
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", rec.Code)
+	}
+	if got := rec.Header().Get("Allow"); got != "POST" {
+		t.Fatalf("Allow = %q, want POST", got)
+	}
+}
+
+func TestStrictSlashKeepsCleaningRedirect(t *testing.T) {
+	app := New()
+	app.StrictSlash(true)
+	app.Get("/a/", okHandler("a"))
+
+	rec := app.TestPath(http.MethodGet, "/a/.", nil)
+	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "/a/" {
+		t.Fatalf("GET /a/. = %d Location %q, want 307 /a/", rec.Code, rec.Header().Get("Location"))
+	}
+
+	for _, path := range []string{"/a", "/a?q=1"} {
+		if rec := app.TestPath(http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, rec.Code)
+		}
+	}
+}

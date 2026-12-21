@@ -144,12 +144,12 @@ func (a *App) on(method string, path string, h HandlerFunc, routeMiddleware ...M
 	pattern := method + " " + fullPath
 	handler := chainMiddleware(h, routeMiddleware...)
 
-	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+	a.mux.Handle(pattern, routeHandler(func(w http.ResponseWriter, r *http.Request) {
 		cw := w.(*captureWriter)
 		cw.matched = true
 		cw.ctx.Request = r
 		cw.err = handler(cw.ctx)
-	})
+	}))
 }
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
