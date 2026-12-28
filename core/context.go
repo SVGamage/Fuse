@@ -74,8 +74,13 @@ func isNetworkError(err error) bool {
 	return true
 }
 
+// Context holds one request and its response, with helpers for both. It is valid
+// only until the handler returns.
 type Context struct {
-	Writer  http.ResponseWriter
+	// Writer is the underlying response writer. Use it directly for streaming or
+	// other cases that the helpers do not cover.
+	Writer http.ResponseWriter
+	// Request is the incoming request.
 	Request *http.Request
 
 	statusCode    int
@@ -96,6 +101,8 @@ func (c *Context) DisallowUnknownJSONFields(enabled bool) {
 	c.disallowUnknownJSONFields = enabled
 }
 
+// Param returns a path parameter, such as "id" for the route /users/{id}. It
+// returns "" if there is none, and in global middleware until next returns.
 func (c *Context) Param(name string) string {
 	if c == nil || c.Request == nil {
 		return ""
@@ -104,6 +111,7 @@ func (c *Context) Param(name string) string {
 	return c.Request.PathValue(name)
 }
 
+// Query returns the first value of a URL query parameter, or "" if there is none.
 func (c *Context) Query(name string) string {
 	if c == nil || c.Request == nil || c.Request.URL == nil {
 		return ""
@@ -112,6 +120,8 @@ func (c *Context) Query(name string) string {
 	return c.Request.URL.Query().Get(name)
 }
 
+// Header returns a request header, or "" if there is none. Use SetHeader to set a
+// response header.
 func (c *Context) Header(name string) string {
 	if c == nil || c.Request == nil {
 		return ""
@@ -120,6 +130,7 @@ func (c *Context) Header(name string) string {
 	return c.Request.Header.Get(name)
 }
 
+// SetHeader sets a response header. Call it before anything writes the response.
 func (c *Context) SetHeader(name, value string) {
 	if c == nil || c.Writer == nil {
 		return
@@ -128,6 +139,8 @@ func (c *Context) SetHeader(name, value string) {
 	c.Writer.Header().Set(name, value)
 }
 
+// Status sends the response headers with the given status. Only the first final
+// status counts; later calls do nothing.
 func (c *Context) Status(code int) {
 	if c == nil || c.Writer == nil {
 		return
@@ -141,6 +154,7 @@ func (c *Context) Status(code int) {
 	c.markStatus(code)
 }
 
+// Text sends a plain text response.
 func (c *Context) Text(code int, body string) error {
 	if c == nil || c.Writer == nil {
 		return errNoResponseWriter
@@ -152,6 +166,8 @@ func (c *Context) Text(code int, body string) error {
 	return err
 }
 
+// JSON sends v encoded as JSON. If encoding fails, it returns the error and writes
+// nothing.
 func (c *Context) JSON(code int, v any) error {
 	if c == nil || c.Writer == nil {
 		return errNoResponseWriter
@@ -168,6 +184,8 @@ func (c *Context) JSON(code int, v any) error {
 	return err
 }
 
+// HTML sends an HTML response. It does not escape html, so escape any user input
+// first.
 func (c *Context) HTML(code int, html string) error {
 	if c == nil || c.Writer == nil {
 		return errNoResponseWriter
@@ -179,6 +197,8 @@ func (c *Context) HTML(code int, html string) error {
 	return err
 }
 
+// Redirect redirects the client to location with a 3xx status. Do not pass
+// unchecked user input as location.
 func (c *Context) Redirect(code int, location string) error {
 	if c == nil || c.Writer == nil {
 		return errNoResponseWriter
@@ -197,6 +217,10 @@ func (c *Context) Redirect(code int, location string) error {
 
 // BindJSON decodes a JSON request body into dst.
 // Unknown fields are accepted unless DisallowUnknownJSONFields(true) is set.
+//
+// Its errors carry the right status for the default error handler: 415 if the
+// content type is not JSON, 413 if the body is over the limit, and 400 for
+// anything else wrong with the body.
 func (c *Context) BindJSON(dst any) error {
 	if c == nil || c.Request == nil {
 		return errNoRequest
@@ -231,6 +255,8 @@ func (c *Context) BindJSON(dst any) error {
 	return nil
 }
 
+// BindForm parses the request's form and returns its values, including those from
+// the URL query. Malformed input gives a 400 error.
 func (c *Context) BindForm() (url.Values, error) {
 	if c == nil || c.Request == nil {
 		return nil, errNoRequest
@@ -243,6 +269,9 @@ func (c *Context) BindForm() (url.Values, error) {
 	return c.Request.Form, nil
 }
 
+// ParseMultipartForm parses a multipart form, keeping up to maxMemory bytes of
+// files in memory and the rest in temporary files. It does not limit the size of
+// the upload; use LimitBody or BodyLimit for that.
 func (c *Context) ParseMultipartForm(maxMemory int64) error {
 	if c == nil || c.Request == nil {
 		return errNoRequest
@@ -251,6 +280,8 @@ func (c *Context) ParseMultipartForm(maxMemory int64) error {
 	return bindingError(c.Request.ParseMultipartForm(maxMemory))
 }
 
+// FormFile returns the first uploaded file for key. The caller must close it. A
+// missing file gives a 400 error that matches http.ErrMissingFile.
 func (c *Context) FormFile(key string) (multipart.File, *multipart.FileHeader, error) {
 	if c == nil || c.Request == nil {
 		return nil, nil, errNoRequest
@@ -260,6 +291,8 @@ func (c *Context) FormFile(key string) (multipart.File, *multipart.FileHeader, e
 	return file, header, bindingError(err)
 }
 
+// LimitBody caps the size of the request body. Reading past maxBytes fails with
+// *http.MaxBytesError, which the default error handler reports as 413.
 func (c *Context) LimitBody(maxBytes int64) error {
 	if c == nil || c.Request == nil {
 		return errNoRequest

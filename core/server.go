@@ -20,12 +20,19 @@ var errNilContext = errors.New("fuse: context is nil")
 var errNilServer = errors.New("fuse: server is nil")
 var errNilHandler = errors.New("fuse: handler is nil")
 
+// GracefulConfig configures ServeGracefulWithConfig. Zero values use the defaults
+// described in DefaultGracefulConfig.
 type GracefulConfig struct {
-	ShutdownTimeout   time.Duration
+	// ShutdownTimeout is how long to wait for running requests to finish.
+	ShutdownTimeout time.Duration
+	// ReadHeaderTimeout limits how long a client may take to send its headers.
 	ReadHeaderTimeout time.Duration
-	Signals           []os.Signal
+	// Signals are the signals that start a shutdown.
+	Signals []os.Signal
 }
 
+// DefaultGracefulConfig returns a 10 second shutdown timeout, a 5 second read
+// header timeout, and the interrupt and SIGTERM signals.
 func DefaultGracefulConfig() GracefulConfig {
 	return GracefulConfig{
 		ShutdownTimeout:   defaultShutdownTimeout,
@@ -34,6 +41,9 @@ func DefaultGracefulConfig() GracefulConfig {
 	}
 }
 
+// ServeGraceful serves handler on addr until the process receives an interrupt or
+// SIGTERM. It then stops accepting connections and waits up to shutdownTimeout
+// for running requests to finish. It returns nil after a clean shutdown.
 func ServeGraceful(addr string, handler http.Handler, shutdownTimeout time.Duration) error {
 	cfg := DefaultGracefulConfig()
 	cfg.ShutdownTimeout = shutdownTimeout
@@ -41,6 +51,8 @@ func ServeGraceful(addr string, handler http.Handler, shutdownTimeout time.Durat
 	return ServeGracefulWithConfig(addr, handler, cfg)
 }
 
+// ServeGracefulWithConfig is like ServeGraceful, with control over the timeouts
+// and signals. Start from DefaultGracefulConfig and change what you need.
 func ServeGracefulWithConfig(addr string, handler http.Handler, cfg GracefulConfig) error {
 	if handler == nil {
 		return errNilHandler
@@ -58,6 +70,9 @@ func ServeGracefulWithConfig(addr string, handler http.Handler, cfg GracefulConf
 	return ServeGracefulContext(ctx, srv, cfg.ShutdownTimeout)
 }
 
+// ServeGracefulContext runs srv until ctx is done, then shuts it down gracefully.
+// Use it to configure the http.Server yourself or to control when it stops. A
+// shutdownTimeout of zero or less means the default of 10 seconds.
 func ServeGracefulContext(ctx context.Context, srv *http.Server, shutdownTimeout time.Duration) error {
 	if ctx == nil {
 		return errNilContext

@@ -16,6 +16,11 @@ var allMethods = []string{
 	http.MethodTrace,
 }
 
+// App is an HTTP router with middleware and central error handling. It implements
+// http.Handler. Create one with New.
+//
+// Set the app up before serving: registering routes or calling Use, OnError,
+// NotFound or StrictSlash while requests are being served is not safe.
 type App struct {
 	mux         *http.ServeMux
 	middleware  []Middleware
@@ -25,6 +30,7 @@ type App struct {
 	strictSlash bool
 }
 
+// New returns an empty App, ready for middleware and routes.
 func New() *App {
 	a := &App{}
 	a.init()
@@ -66,6 +72,12 @@ func (a *App) init() {
 	}
 }
 
+// Use adds global middleware, which runs in the order given, on every request,
+// including those that end in a 404 or 405. It applies to all routes, whether they
+// are registered before or after the call.
+//
+// Global middleware runs before routing, so Context.Param returns "" until next
+// returns. Put access checks that depend on path parameters in group middleware.
 func (a *App) Use(mw ...Middleware) {
 	a.init()
 	for _, m := range mw {
@@ -77,6 +89,12 @@ func (a *App) Use(mw ...Middleware) {
 	a.handler = chainMiddleware(a.dispatch, a.middleware...)
 }
 
+// OnError replaces the handler for errors returned by handlers and middleware,
+// including the 405 for a wrong method. A nil fn is ignored.
+//
+// The default handler uses the error's StatusCode method if it has one, sends 413
+// for a body over the limit, and sends a generic 500 for anything else. It responds with JSON when the client accepts
+// it, and writes nothing if a response has already started.
 func (a *App) OnError(fn ErrorHandler) {
 	a.init()
 	if fn == nil {
@@ -86,6 +104,8 @@ func (a *App) OnError(fn ErrorHandler) {
 	a.onError = fn
 }
 
+// NotFound replaces the handler for requests that match no route. A nil h is
+// ignored.
 func (a *App) NotFound(h HandlerFunc) {
 	a.init()
 	if h == nil {
@@ -95,37 +115,54 @@ func (a *App) NotFound(h HandlerFunc) {
 	a.notFound = h
 }
 
+// StrictSlash controls whether /users and /users/ are different routes. When
+// enabled, each matches only itself. By default, a trailing slash in a registered
+// path is dropped, so Get("/users/") serves /users. Call it before registering
+// routes or groups.
 func (a *App) StrictSlash(enabled bool) {
 	a.init()
 	a.strictSlash = enabled
 }
 
+// Get registers h for GET and HEAD requests to path. See On for path syntax.
 func (a *App) Get(path string, h HandlerFunc) {
 	a.on(http.MethodGet, path, h)
 }
 
+// Post registers h for POST requests to path. See On for path syntax.
 func (a *App) Post(path string, h HandlerFunc) {
 	a.on(http.MethodPost, path, h)
 }
 
+// Put registers h for PUT requests to path. See On for path syntax.
 func (a *App) Put(path string, h HandlerFunc) {
 	a.on(http.MethodPut, path, h)
 }
 
+// Patch registers h for PATCH requests to path. See On for path syntax.
 func (a *App) Patch(path string, h HandlerFunc) {
 	a.on(http.MethodPatch, path, h)
 }
 
+// Delete registers h for DELETE requests to path. See On for path syntax.
 func (a *App) Delete(path string, h HandlerFunc) {
 	a.on(http.MethodDelete, path, h)
 }
 
+// All registers h for every standard HTTP method on path. See On for path syntax.
 func (a *App) All(path string, h HandlerFunc) {
 	for _, method := range allMethods {
 		a.on(method, path, h)
 	}
 }
 
+// On registers h for requests with the given method and path.
+//
+// Paths use the http.ServeMux syntax: {name} matches one segment and {name...}
+// matches the rest of the path. Read the values with Context.Param. The path "/"
+// matches only the root; use "/{path...}" to match everything.
+//
+// On panics if h is nil or the route conflicts with an existing one.
 func (a *App) On(method string, path string, h HandlerFunc) {
 	a.on(method, path, h)
 }
@@ -152,6 +189,7 @@ func (a *App) on(method string, path string, h HandlerFunc, routeMiddleware ...M
 	}))
 }
 
+// ServeHTTP implements http.Handler.
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.init()
 	c := newContext(w, r)
