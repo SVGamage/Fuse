@@ -21,32 +21,6 @@ Fuse is built for a straightforward developer experience: tiny API surface, expl
 go get github.com/SVGamage/Fuse
 ```
 
-## Fuse CLI (Optional)
-
-If you want commands like `fuse run`, `fuse build`, and `fuse test`, install the local CLI from this repo:
-
-```bash
-go install ./cmd/fuse
-```
-
-Then use:
-
-```bash
-fuse run
-fuse build
-fuse test
-```
-
-Useful examples:
-
-```bash
-fuse run basic
-fuse run groups
-fuse run middleware
-fuse build middleware
-fuse test -v -count=1 ./tests
-```
-
 ## Quick Start
 
 ```go
@@ -278,6 +252,12 @@ go test ./tests -run ^$ -bench Benchmark -benchmem
 - [examples/basic/main.go](examples/basic/main.go)
 - [examples/groups/main.go](examples/groups/main.go)
 - [examples/middleware/main.go](examples/middleware/main.go)
+
+Run one from a clone of this repo:
+
+```bash
+go run ./examples/basic
+```
 
 ## Project Structure
 
