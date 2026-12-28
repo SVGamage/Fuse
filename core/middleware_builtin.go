@@ -12,17 +12,33 @@ import (
 	"time"
 )
 
+// RequestIDHeader is the header that RequestID reads and sets.
 const RequestIDHeader = "X-Request-ID"
 
+// CORSOptions configures CORS. The zero value allows any origin without
+// credentials.
 type CORSOptions struct {
-	AllowOrigins     []string
-	AllowMethods     []string
-	AllowHeaders     []string
-	ExposeHeaders    []string
+	// AllowOrigins lists the allowed origins, such as "https://example.com". Empty
+	// means "*", which allows any origin.
+	AllowOrigins []string
+	// AllowMethods lists the methods allowed in preflight responses. Empty means
+	// GET, POST, PUT, PATCH, DELETE and OPTIONS.
+	AllowMethods []string
+	// AllowHeaders lists the request headers allowed in preflight responses. Empty
+	// allows whatever headers the browser asks for.
+	AllowHeaders []string
+	// ExposeHeaders lists the response headers that browser scripts may read.
+	ExposeHeaders []string
+	// AllowCredentials allows cookies and HTTP authentication. It requires explicit
+	// AllowOrigins.
 	AllowCredentials bool
-	MaxAge           int
+	// MaxAge is how many seconds browsers may cache a preflight response. Zero
+	// leaves the header out.
+	MaxAge int
 }
 
+// Logger writes one line per request to the standard logger with the method,
+// path, status and duration.
 func Logger() Middleware {
 	return func(next HandlerFunc) HandlerFunc {
 		return func(c *Context) error {
@@ -55,6 +71,9 @@ func Logger() Middleware {
 	}
 }
 
+// RequestID gives every request an ID in the X-Request-ID header, on both the
+// request and the response. An ID sent by the client is kept, so do not treat it
+// as trusted. Handlers read it with c.Header(RequestIDHeader).
 func RequestID() Middleware {
 	return func(next HandlerFunc) HandlerFunc {
 		return func(c *Context) error {
@@ -81,6 +100,13 @@ func RequestID() Middleware {
 	}
 }
 
+// CORS adds cross-origin headers and answers preflight requests with 204.
+//
+// Install it with App.Use. Group middleware runs only when a route matches, so a
+// group would also need OPTIONS routes to receive preflight requests.
+//
+// CORS panics if AllowCredentials is combined with the "*" origin, which is also
+// the default when AllowOrigins is empty.
 func CORS(opts CORSOptions) Middleware {
 	allowMethods := opts.AllowMethods
 	if len(allowMethods) == 0 {
@@ -162,6 +188,9 @@ func CORS(opts CORSOptions) Middleware {
 	}
 }
 
+// BodyLimit caps the size of request bodies. Reading past the limit fails with
+// *http.MaxBytesError, which the default error handler reports as 413. maxBytes
+// must be greater than zero, or every request fails.
 func BodyLimit(maxBytes int64) Middleware {
 	return func(next HandlerFunc) HandlerFunc {
 		return func(c *Context) error {

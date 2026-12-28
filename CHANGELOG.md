@@ -4,6 +4,12 @@ All notable changes to Fuse are documented in this file.
 
 The format follows Keep a Changelog principles and this project uses Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+
+- Doc comments for the whole public API, and runnable examples, for pkg.go.dev.
+
 ## [0.2.0] - 2026-12-21
 
 ### Changed
