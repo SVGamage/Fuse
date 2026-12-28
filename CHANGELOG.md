@@ -10,6 +10,10 @@ The format follows Keep a Changelog principles and this project uses Semantic Ve
 
 - Doc comments for the whole public API, and runnable examples, for pkg.go.dev.
 
+### Removed
+
+- **The `fuse` command (`cmd/fuse`).** Use `go run`, `go build` and `go test` directly. `fuse run basic` is now `go run ./examples/basic`. If you installed it, delete the `fuse` binary from your Go `bin` directory.
+
 ## [0.2.0] - 2026-12-21
 
 ### Changed
